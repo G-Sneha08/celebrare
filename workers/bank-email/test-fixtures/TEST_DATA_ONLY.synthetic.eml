@@ -1,0 +1,14 @@
+From: TEST DATA ONLY <test-sender@example.invalid>
+To: 0123456789abcdef0123456789abcdef@incoming.example.invalid
+Message-ID: <test-data-only-001@example.invalid>
+Authentication-Results: mx.cloudflare.net; spf=pass; dkim=pass; dmarc=pass
+X-Celebrare-Test-Data-Only: true
+Content-Type: text/plain; charset=utf-8
+
+TEST DATA ONLY - NEVER A REAL BANK NOTIFICATION
+TEST Transaction ID: TEST-TRANSACTION-0001
+TEST Amount: INR 90.00
+TEST Credited UPI ID: test@bank.invalid
+TEST Payer UPI ID: guest@bank.invalid
+TEST Payment Reference: TEST-PAYMENT-0001
+TEST Transaction Timestamp: 2026-11-30T12:03:00+05:30
