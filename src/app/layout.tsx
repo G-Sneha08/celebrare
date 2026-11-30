@@ -1,4 +1,6 @@
+
 import type { Metadata } from "next";
+import type { ReactNode } from "react";
 import { Toaster } from "sonner";
 import "./globals.css";
 
@@ -11,7 +13,11 @@ export const metadata: Metadata = {
     "Share event photography with beautiful galleries and receive payments directly to your UPI account.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({
+  children,
+}: {
+  children: ReactNode;
+}) {
   return (
     <html data-scroll-behavior="smooth" lang="en">
       <body>
