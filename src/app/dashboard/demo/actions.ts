@@ -116,6 +116,7 @@ export async function runDemoScenarioAction(
   }
 
   if (!["PENDING", "EXPIRED"].includes(request.status)) {
+    revalidatePath("/dashboard/demo");
     return {
       error: "Choose a pending or expired request for this demo scenario.",
     };

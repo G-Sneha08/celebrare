@@ -3640,6 +3640,13 @@ a {
   overflow-wrap: anywhere;
 }
 
+.demo-request-card > .form-error,
+.demo-request-card > .form-success {
+  margin: 12px 0 0;
+  font-size: 8px;
+  line-height: 1.6;
+}
+
 .demo-scenario-form {
   display: grid;
   grid-template-columns: minmax(180px, 0.7fr) minmax(240px, 1.3fr) auto;

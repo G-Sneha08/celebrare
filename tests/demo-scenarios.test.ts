@@ -222,28 +222,43 @@ describe("development-only demo scenarios", () => {
       transactionStatus: null,
     });
 
-    const { result } = await runScenario("UNTRUSTED_EMAIL");
+    const { result, supabase } = await runScenario("UNTRUSTED_EMAIL");
     const payload = mocks.submitDemoBankNotification.mock.calls[0][0];
 
     expect(result.success).toMatch(/DEMO REJECTED/);
     expect(payload.senderEmail).toBe("unapproved-bank@demo.invalid");
     expect(payload.transaction.timestampTrustworthy).toBe(true);
+    expect(supabase.queryCalls.map(({ table }) => table)).toEqual([
+      "payment_requests",
+      "events",
+    ]);
   });
 
-  it("creates a trusted transaction timestamp strictly after request expiry", async () => {
+  it("creates a trusted late-payment notification for an expired request", async () => {
     mocks.submitDemoBankNotification.mockResolvedValue({
       success: true,
       outcome: "PROCESSED",
       transactionStatus: "LATE_PAYMENT",
     });
 
-    const { result } = await runScenario("LATE_PAYMENT");
+    const expiredRequest = {
+      ...targetRequest,
+      status: "EXPIRED",
+      created_at: new Date(Date.now() - 300_000).toISOString(),
+      expires_at: new Date(Date.now() - 10_000).toISOString(),
+    };
+    const { result } = await runScenario("LATE_PAYMENT", {
+      payment_requests: [{ data: expiredRequest, error: null }],
+    });
     const payload = mocks.submitDemoBankNotification.mock.calls[0][0];
 
     expect(result.success).toMatch(/DEMO LATE PAYMENT/);
-    expect(new Date(payload.transaction.transactionAt).getTime()).toBeGreaterThan(
-      new Date(targetRequest.expires_at).getTime(),
+    expect(payload.transaction.transactionAt).toBe(
+      new Date(
+        new Date(expiredRequest.expires_at).getTime() + 1_000,
+      ).toISOString(),
     );
+    expect(payload.transaction.timestampTrustworthy).toBe(true);
   });
 
   it("reuses a verified DEMO transaction ID for another guest and never retargets it", async () => {
@@ -309,6 +324,17 @@ describe("development-only demo scenarios", () => {
       "photographer_id",
       photographerId,
     ]);
+    expect(mocks.submitDemoBankNotification).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the demo request list when the selected request is no longer eligible", async () => {
+    const paidRequest = { ...targetRequest, status: "PAID" };
+    const { result } = await runScenario("UNTRUSTED_EMAIL", {
+      payment_requests: [{ data: paidRequest, error: null }],
+    });
+
+    expect(result.error).toMatch(/pending or expired/i);
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/dashboard/demo");
     expect(mocks.submitDemoBankNotification).not.toHaveBeenCalled();
   });
 

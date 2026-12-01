@@ -8,7 +8,7 @@ import {
   LoaderCircle,
   ShieldAlert,
 } from "lucide-react";
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import type { DemoActionState } from "@/app/dashboard/demo/actions";
 import type {
   DemoPaymentRequest,
@@ -44,6 +44,10 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
+function canRunDemoScenario(request: DemoPaymentRequest) {
+  return request.status === "PENDING" || request.status === "EXPIRED";
+}
+
 function DemoRequestCard({
   request,
   sourceTransactions,
@@ -54,11 +58,11 @@ function DemoRequestCard({
   action: DemoAction;
 }) {
   const [state, formAction, isPending] = useActionState(action, {});
+  const [scenario, setScenario] = useState("SUCCESSFUL_PAYMENT");
   const availableSources = sourceTransactions.filter(
     (transaction) => transaction.paymentRequestId !== request.id,
   );
-  const canRun =
-    request.status === "PENDING" || request.status === "EXPIRED";
+  const canRun = canRunDemoScenario(request);
 
   return (
     <article className="demo-request-card">
@@ -81,36 +85,46 @@ function DemoRequestCard({
         <div><dt>Expires</dt><dd>{formatDate(request.expiresAt)}</dd></div>
       </dl>
 
+      {state.error && <p className="form-error" role="alert">{state.error}</p>}
+      {state.success && <p className="form-success" role="status">{state.success}</p>}
+
       {canRun ? (
         <form action={formAction} className="demo-scenario-form">
           <input name="requestId" type="hidden" value={request.id} />
           <label>
             Scenario
-            <select defaultValue="SUCCESSFUL_PAYMENT" name="scenario">
+            <select
+              name="scenario"
+              onChange={(event) => setScenario(event.currentTarget.value)}
+              value={scenario}
+            >
               <option value="SUCCESSFUL_PAYMENT">Successful payment</option>
               <option value="UNTRUSTED_EMAIL">Unapproved sender</option>
               <option value="LATE_PAYMENT">Late payment</option>
-              <option
-                disabled={availableSources.length === 0}
-                value="DUPLICATE_TRANSACTION"
-              >
+              <option value="DUPLICATE_TRANSACTION">
                 Duplicate a prior successful DEMO transaction
               </option>
             </select>
           </label>
-          <label>
-            Prior successful DEMO transaction (for duplicate test)
-            <select defaultValue="" name="sourceTransactionRecordId">
-              <option value="">Choose a different guest’s successful transaction</option>
-              {availableSources.map((transaction) => (
-                <option key={transaction.id} value={transaction.id}>
-                  {transaction.transactionId} · {formatAmount(transaction.amountPaise)}
-                </option>
-              ))}
-            </select>
-          </label>
-          {state.error && <p className="form-error" role="alert">{state.error}</p>}
-          {state.success && <p className="form-success" role="status">{state.success}</p>}
+          {scenario === "DUPLICATE_TRANSACTION" ? (
+            <label>
+              Prior successful DEMO transaction (for duplicate test)
+              <select defaultValue="" name="sourceTransactionRecordId">
+                <option value="">Choose a different guest’s successful transaction</option>
+                {availableSources.map((transaction) => (
+                  <option key={transaction.id} value={transaction.id}>
+                    {transaction.transactionId} · {formatAmount(transaction.amountPaise)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <input
+              name="sourceTransactionRecordId"
+              type="hidden"
+              value=""
+            />
+          )}
           <button
             className="button button-dark"
             disabled={isPending || !canRun}
@@ -130,7 +144,9 @@ function DemoRequestCard({
         </form>
       ) : (
         <p className="demo-request-locked">
-          Only pending or expired requests can be used as scenario targets.
+          {request.status === "PAID"
+            ? "This request is already paid. Choose another pending or expired request to run a scenario."
+            : "Only pending or expired requests can be used as scenario targets."}
         </p>
       )}
     </article>
@@ -145,6 +161,11 @@ export function DemoSimulator({
   photographerName,
   simulatorConfigured,
 }: DemoSimulatorProps) {
+  const orderedRequests = [...requests].sort(
+    (left, right) =>
+      Number(canRunDemoScenario(right)) - Number(canRunDemoScenario(left)),
+  );
+
   return (
     <main className="event-page demo-page">
       <header className="event-page-header">
@@ -243,7 +264,7 @@ export function DemoSimulator({
         ) : (
           simulatorConfigured && (
             <div className="demo-request-list">
-              {requests.map((request) => (
+              {orderedRequests.map((request) => (
                 <DemoRequestCard
                   action={action}
                   key={request.id}
