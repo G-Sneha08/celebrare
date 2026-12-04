@@ -9,17 +9,17 @@ import {
 describe("photographer authentication schemas", () => {
   it("accepts a valid registration and normalizes the email", () => {
     const result = registerSchema.safeParse({
-      fullName: "  Ananya Sharma ",
-      email: "  sneha@gmail.com ",
-      upiId: "  ananya@upi ",
+      fullName: "  Test Photographer ",
+      email: "  sneha@example.test ",
+      upiId: "  test@upi ",
       password: "a-secure-password",
     });
 
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data.email).toBe("sneha@gmail.com");
-      expect(result.data.fullName).toBe("Ananya Sharma");
-      expect(result.data.upiId).toBe("ananya@upi");
+      expect(result.data.email).toBe("sneha@example.test");
+      expect(result.data.fullName).toBe("Test Photographer");
+      expect(result.data.upiId).toBe("test@upi");
     }
   });
 

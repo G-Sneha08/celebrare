@@ -324,11 +324,15 @@ browser. Production requests to the demo endpoint and actions are rejected.
 
 To prepare two demo photographers in a development Supabase project:
 
-1. Register two separate Auth accounts through the app. Use the exact profile
-   names `Demo Photographer One` and `Demo Photographer Two`, and the example
-   UPI IDs `demo1@upi` and `demo2@upi`. These UPI IDs are fictional and are not
-   payment accounts; use accessible development email addresses for the Auth
-   accounts.
+1. Register two separate Auth accounts through the app:
+   - `demo@gmail.com` — profile name `Demo Photographer One`, fictional demo
+     UPI ID `demo1@upi`.
+   - `demo2@gmail.com` — profile name `Demo Photographer Two`, fictional demo
+     UPI ID `demo2@upi`.
+
+   The UPI IDs are fictional and are not payment accounts. Confirm the accounts
+   if required by the project's Supabase Auth configuration, then verify that
+   each account can sign in.
 2. In that development project only, run
    [`supabase/demo_seed.sql`](./supabase/demo_seed.sql) in the SQL Editor. It
    sets the two demo profiles, adds the reserved non-deliverable sender

@@ -59,8 +59,8 @@ describe("photographer settings actions", () => {
     const result = await updatePhotographerProfileAction(
       {},
       makeFormData({
-        fullName: "  Sneha Photographer ",
-        upiId: "sneha@bank",
+        fullName: "  Test Photographer ",
+        upiId: "test@bank",
         bankSenderAllowlist: "unverified@example.net",
       }),
     );
@@ -69,8 +69,8 @@ describe("photographer settings actions", () => {
     expect(mocks.updateProfile).toHaveBeenCalledWith("photographers");
     const client = await mocks.createClient.mock.results[0].value;
     expect(client.from("photographers").update).toHaveBeenCalledWith({
-      full_name: "Sneha Photographer",
-      upi_id: "sneha@bank",
+      full_name: "Test Photographer",
+      upi_id: "test@bank",
     });
     expect(client.from("photographers").update().eq).toHaveBeenCalledWith(
       "id",
@@ -81,7 +81,7 @@ describe("photographer settings actions", () => {
   it("rejects invalid UPI values without writing", async () => {
     const result = await updatePhotographerProfileAction(
       {},
-      makeFormData({ fullName: "Sneha", upiId: "not-a-upi" }),
+      makeFormData({ fullName: "Test Photographer", upiId: "not-a-upi" }),
     );
 
     expect(result.error).toMatch(/valid UPI ID/i);

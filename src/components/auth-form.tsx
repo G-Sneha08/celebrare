@@ -120,7 +120,7 @@ export function AuthForm({ mode }: AuthFormProps) {
               id="fullName"
               maxLength={80}
               name="fullName"
-              placeholder="e.g. Ananya Sharma"
+              placeholder="Your Name"
               required
             />
           </div>
