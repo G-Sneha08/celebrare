@@ -11,6 +11,48 @@ import { processBankEmailNotification } from "@/lib/bank-email/processor";
 
 const MAX_BODY_BYTES = 32 * 1024;
 
+async function readRequestBody(request: Request): Promise<string | null> {
+  const reader = request.body?.getReader();
+  if (!reader) {
+    return "";
+  }
+
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_BODY_BYTES) {
+        void reader.cancel().catch((error: unknown) => {
+          console.error("Could not cancel oversized bank email request body.", {
+            message: error instanceof Error ? error.message : "Unknown error",
+          });
+        });
+        return null;
+      }
+
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return new TextDecoder().decode(bytes);
+}
+
 export async function POST(request: Request) {
   const environment = getServerEnvironment();
 
@@ -39,15 +81,8 @@ export async function POST(request: Request) {
     });
   }
 
-  const contentLength = Number(request.headers.get("content-length") ?? 0);
-  if (contentLength > MAX_BODY_BYTES) {
-    return NextResponse.json({ error: "Request body is too large." }, {
-      status: 413,
-    });
-  }
-
-  const body = await request.text();
-  if (new TextEncoder().encode(body).byteLength > MAX_BODY_BYTES) {
+  const body = await readRequestBody(request);
+  if (body === null) {
     return NextResponse.json({ error: "Request body is too large." }, {
       status: 413,
     });

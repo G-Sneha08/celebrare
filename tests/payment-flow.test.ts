@@ -87,6 +87,16 @@ describe("direct UPI payment details", () => {
     expect(parameters.get("tn")).toBe("C0123456789ABCDEF0123456789ABCDEF");
     expect(parameters.get("tr")).toBe("T0123456789ABCDEF0123456789ABCDEF");
 
+    const qrSegments = QRCode.create(uri).segments;
+    const qrPayload = qrSegments
+      .map((segment) =>
+        typeof segment.data === "string"
+          ? segment.data
+          : new TextDecoder().decode(segment.data),
+      )
+      .join("");
+    expect(qrPayload).toBe(uri);
+
     const qrCode = await QRCode.toDataURL(uri, {
       errorCorrectionLevel: "M",
       margin: 1,

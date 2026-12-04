@@ -2,6 +2,8 @@
 
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import QRCode from "qrcode";
+import { createUpiPaymentUri } from "../src/lib/payments/upi";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn() }),
@@ -32,6 +34,54 @@ const request: GuestPaymentRequestView = {
 afterEach(cleanup);
 
 describe("guest payment success screen", () => {
+  it("offers the same verified payment details through mobile UPI and desktop QR", async () => {
+    const pendingRequest = {
+      ...request,
+      status: "PENDING" as const,
+      server_now: "2026-11-30T12:00:00.000Z",
+    };
+    const upiUri = createUpiPaymentUri({
+      upiId: pendingRequest.payee_upi_id,
+      payeeName: pendingRequest.photographer_name,
+      amountPaise: pendingRequest.amount_paise,
+      paymentReference: pendingRequest.payment_reference,
+      transactionReference: pendingRequest.transaction_reference,
+    });
+    const qrCodeDataUrl = await QRCode.toDataURL(upiUri, {
+      errorCorrectionLevel: "M",
+      margin: 1,
+      width: 260,
+    });
+
+    render(
+      <GuestPaymentScreen
+        demoMode={false}
+        items={[{ photoId: "photo-1", pricePaise: 9000 }]}
+        purchasedPhotos={[]}
+        qrCodeDataUrl={qrCodeDataUrl}
+        request={pendingRequest}
+        upiUri={upiUri}
+      />,
+    );
+
+    expect(
+      screen.getByRole("link", { name: /Open a UPI app/i }).getAttribute("href"),
+    ).toBe(upiUri);
+    expect(
+      screen.getByRole("img", { name: /QR code/i }).getAttribute("src"),
+    ).toBe(qrCodeDataUrl);
+    expect(screen.getByText("Photographer")).toBeTruthy();
+    expect(screen.getByText("photographer@bank")).toBeTruthy();
+    expect(screen.getAllByText("₹90.00")).toHaveLength(2);
+    expect(screen.getByText("Payment pending")).toBeTruthy();
+    expect(
+      screen.getByText(/remains pending until a trusted bank notification confirms it/i),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("heading", { name: "Payment successful" }),
+    ).toBeNull();
+  });
+
   it("shows purchased photos and their authorized temporary download links", () => {
     render(
       <GuestPaymentScreen

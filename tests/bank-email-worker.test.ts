@@ -7,6 +7,7 @@ import {
   testDataOnlyAdapter,
 } from "../workers/bank-email/src/adapters/test-data-only";
 import {
+  default as bankEmailWorker,
   handleIncomingBankEmail,
   type CloudflareEmailMessage,
 } from "../workers/bank-email/src";
@@ -63,6 +64,75 @@ describe("bank email adapters", () => {
 });
 
 describe("Cloudflare email Worker", () => {
+  it("uses Cloudflare's message, environment, and execution-context handler signature", async () => {
+    const source = await readFile(fixtureUrl, "utf8");
+    const responseBody = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const body = await request.text();
+      const timestamp = request.headers.get("x-celebrare-timestamp") ?? "";
+      const requestNonce = request.headers.get("x-celebrare-nonce") ?? "";
+      const signature = request.headers.get("x-celebrare-signature") ?? "";
+
+      expect(request.url).toBe("https://celebrare.example.com/api/bank-email");
+      expect(timestamp).toBe("1796040180");
+      expect(requestNonce).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+      );
+      expect(
+        await verifyBankEmailBodySignature(
+          secret,
+          timestamp,
+          requestNonce,
+          body,
+          signature,
+        ),
+      ).toBe(true);
+      expect(JSON.parse(body)).toMatchObject({
+        recipientAlias: "0123456789abcdef0123456789abcdef",
+        parseStatus: "unsupported",
+        authentication: {
+          authservId: "mx.cloudflare.net",
+          spf: "pass",
+          dkim: "pass",
+          dmarc: "pass",
+        },
+      });
+
+      return new Response(null, { status: 202 });
+    }) as typeof fetch;
+    const message: CloudflareEmailMessage = {
+      from: "test-sender@example.invalid",
+      to: "0123456789abcdef0123456789abcdef@incoming.example.invalid",
+      raw: new Response(source).body!,
+      rawSize: new TextEncoder().encode(source).byteLength,
+    };
+
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(1_796_040_180_000));
+    vi.stubGlobal("fetch", responseBody);
+
+    try {
+      await expect(
+        bankEmailWorker.email(
+          message,
+          {
+            BACKEND_URL: "https://celebrare.example.com",
+            BANK_EMAIL_DOMAIN: "incoming.example.invalid",
+            WORKER_HMAC_SECRET: secret,
+          },
+          {
+            waitUntil: vi.fn(),
+            passThroughOnException: vi.fn(),
+          },
+        ),
+      ).resolves.toBeUndefined();
+      expect(responseBody).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("signs a parsed, unsupported message and posts the authenticated payload", async () => {
     const source = await readFile(fixtureUrl, "utf8");
     const responseBody = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

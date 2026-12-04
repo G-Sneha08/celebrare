@@ -60,20 +60,28 @@ function createPayload() {
   };
 }
 
-async function createRequest(body: string, signatureOverride?: string) {
+async function createRequest(
+  body: string,
+  signatureOverride?: string,
+  contentLength?: string,
+) {
   const timestamp = String(Math.floor(Date.now() / 1000));
   const signature =
     signatureOverride ??
     (await signBankEmailBody(secret, timestamp, nonce, body));
+  const headers = new Headers({
+    "content-type": "application/json",
+    "x-celebrare-timestamp": timestamp,
+    "x-celebrare-nonce": nonce,
+    "x-celebrare-signature": signature,
+  });
+  if (contentLength !== undefined) {
+    headers.set("content-length", contentLength);
+  }
 
   return new Request("https://celebrare.example.com/api/bank-email", {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-celebrare-timestamp": timestamp,
-      "x-celebrare-nonce": nonce,
-      "x-celebrare-signature": signature,
-    },
+    headers,
     body,
   });
 }
@@ -135,7 +143,9 @@ describe("bank email API route", () => {
 
   it("validates the signed alias and forwards nonce and signed time", async () => {
     const body = JSON.stringify(createPayload());
-    const response = await POST(await createRequest(body));
+    const request = await createRequest(body);
+    expect(request.headers.has("content-length")).toBe(false);
+    const response = await POST(request);
 
     expect(response.status).toBe(200);
     expect(mocks.processBankEmailNotification).toHaveBeenCalledOnce();
@@ -149,6 +159,59 @@ describe("bank email API route", () => {
       outcome: "NEEDS_REVIEW",
       replayed: false,
     });
+  });
+
+  it("uses the actual body size when Content-Length underreports it", async () => {
+    const body = `${JSON.stringify(createPayload())}${" ".repeat(32 * 1024)}`;
+    const request = await createRequest(body, undefined, "1");
+
+    const response = await POST(request);
+
+    expect(response.status).toBe(413);
+    expect(mocks.processBankEmailNotification).not.toHaveBeenCalled();
+  });
+
+  it("cancels an oversized body stream without reading the remaining chunks", async () => {
+    const body = `${JSON.stringify(createPayload())}${" ".repeat(32 * 1024)}`;
+    const signedRequest = await createRequest(body);
+    const headers = new Headers(signedRequest.headers);
+    const bytes = new TextEncoder().encode(body);
+    const chunks = [
+      bytes.slice(0, 32 * 1024),
+      bytes.slice(32 * 1024, 32 * 1024 + 1),
+      bytes.slice(32 * 1024 + 1),
+    ];
+    let chunksRead = 0;
+    let cancelled = false;
+    const requestBody = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const chunk = chunks[chunksRead];
+        if (!chunk) {
+          controller.close();
+          return;
+        }
+
+        chunksRead += 1;
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    }, { highWaterMark: 0 });
+    const requestInit: RequestInit & { duplex: "half" } = {
+      method: "POST",
+      headers,
+      body: requestBody,
+      duplex: "half",
+    };
+    const request = new Request(signedRequest.url, requestInit);
+
+    const response = await POST(request);
+
+    expect(response.status).toBe(413);
+    expect(cancelled).toBe(true);
+    expect(chunksRead).toBe(2);
+    expect(mocks.processBankEmailNotification).not.toHaveBeenCalled();
   });
 
   it("rejects a recipient alias inconsistent with the configured domain", async () => {

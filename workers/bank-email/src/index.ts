@@ -150,7 +150,14 @@ export async function handleIncomingBankEmail(
 }
 
 const worker = {
-  email: handleIncomingBankEmail,
+  email(
+    message: CloudflareEmailMessage,
+    environment: BankEmailWorkerEnvironment,
+    _context: unknown,
+  ): Promise<void> {
+    void _context;
+    return handleIncomingBankEmail(message, environment);
+  },
 };
 
 export default worker;

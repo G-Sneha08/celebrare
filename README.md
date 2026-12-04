@@ -74,6 +74,30 @@ Dashboard counts and recent transaction activity use the authenticated
 photographer's existing records. No sample transactions or statistics are
 presented as real data.
 
+## Architecture
+
+Supabase Auth identifies each photographer. The database profile, events,
+photos, and payment records are linked by photographer and event IDs, with
+ownership checks and row-level security separating accounts. Server actions
+and services validate gallery and checkout requests; database RPCs calculate
+the current amount, snapshot the photographer's payee details, and create the
+request and selected-photo items atomically.
+
+Guests pay the photographer directly through a UPI URI and QR code; Celebrare
+does not collect funds or use a payment gateway. The payment request is the
+source of truth for the guest, selected photos, amount, payee, references, and
+five-minute expiry. A trusted matching notification creates the purchase and
+purchase items. A guest-session-protected RPC then authorizes only those
+selected photos, and the server creates short-lived signed URLs for their
+originals in the private storage bucket.
+
+For real bank email, Cloudflare Email Routing delivers a message to the Worker.
+The Worker parses MIME, checks Cloudflare authentication results, applies a
+bank-specific adapter, and signs the structured payload for the application.
+The application verifies the signature and forwards it to the shared atomic
+database matcher. The development simulator creates synthetic notifications
+and exercises the matcher without sending email or transferring money.
+
 ## Technology
 
 - Next.js 16 App Router, React, and TypeScript
@@ -150,6 +174,25 @@ public Supabase settings. Guest galleries, checkout, and payment requests also
 require the server-only `SUPABASE_URL` and `SUPABASE_SECRET_KEY`. The dashboard
 shows a setup message until public Supabase configuration is available.
 
+## Photographer and guest workflow
+
+1. Register at `/register` with a photographer name and that photographer's
+   UPI ID. Supabase Auth creates the linked photographer profile.
+2. Sign in, create an event, upload photos, and set each photo's price and
+   visibility. Each event belongs to one photographer.
+3. A guest opens the event's `/events/<slug>` gallery, selects visible photos,
+   enters an email address, and reviews a server-verified quote. The server
+   recalculates the total from current photo prices before creating a request.
+4. Outside demo mode, the payment page displays a UPI QR code and payment link
+   using the saved photographer payee, exact amount, and request references.
+   The guest pays the photographer directly.
+5. Requests expire exactly five minutes after creation. The database, not the
+   browser countdown, decides whether a notification arrived in time. A late
+   trusted notification is recorded as `LATE_PAYMENT`, not as a purchase.
+6. Only a confirmed payment creates a purchase for the request's selected
+   photos. Other gallery photos stay locked. The matching guest session can
+   retrieve and download only those purchased originals.
+
 ## Database setup
 
 For an existing project, first confirm which migrations have already been
@@ -167,6 +210,7 @@ not apply migrations automatically.
 | 6 | [`202612010001_phase8_payment_matching.sql`](./supabase/migrations/202612010001_phase8_payment_matching.sql) |
 | 7 | [`202612010002_phase9_purchase_downloads.sql`](./supabase/migrations/202612010002_phase9_purchase_downloads.sql) |
 | 8 | [`202612010003_phase12_security_review.sql`](./supabase/migrations/202612010003_phase12_security_review.sql) |
+| 9 | [`202612010004_phase13_disambiguate_payment_request_conflict.sql`](./supabase/migrations/202612010004_phase13_disambiguate_payment_request_conflict.sql) |
 
 `phase6_preflight.sql` and `phase12_security_verify.sql` are read-only
 verification scripts, not migrations. Back up the project and run the relevant
@@ -218,9 +262,12 @@ authorization are confirmed.
 The migration file has not been applied to a hosted project from this
 workspace. A local `.env.local` is ignored by Git; its values were not printed
 or included in build output. No Supabase CLI or direct PostgreSQL client is
-available here, so the hosted schema has not been independently verified. Use
-this Phase 2 migration only for a fresh project with none of its tables or
-objects; it is not an instruction to rerun it on an existing project.
+available here, so migration history and the full hosted schema cannot be
+independently inspected from this workspace. The configured Supabase-backed
+development payment/download demo was manually exercised successfully; that
+does not verify every migration or function. Use this Phase 2 migration only
+for a fresh project with none of its tables or objects; it is not an
+instruction to rerun it on an existing project.
 
 Phase 6 requires the additive migration
 [`supabase/migrations/202611300002_phase6_guest_payment_flow.sql`](./supabase/migrations/202611300002_phase6_guest_payment_flow.sql).
@@ -279,7 +326,7 @@ browser.
 
 Phase 12 hardening requires the additive migration
 [`supabase/migrations/202612010003_phase12_security_review.sql`](./supabase/migrations/202612010003_phase12_security_review.sql).
-Apply it manually after migrations 001–002. It tightens payment expiry so a
+Apply it manually after migrations 001–007. It tightens payment expiry so a
 transaction timestamp equal to the expiry time is late, binds original and
 preview object paths to their photo IDs, limits photographer names to the
 profile form's 80-character maximum, and enforces a rolling limit of five new
@@ -289,9 +336,12 @@ transaction has both its payment-request and event relationships set, or
 neither. Before applying it to an existing database, run the read-only checks in
 [`supabase/phase12_security_verify.sql`](./supabase/phase12_security_verify.sql)
 to identify existing rows that would fail the new path/name constraints.
-A previous user-provided report stated that this migration was applied to the
-hosted project and the post-migration query returned zero invalid rows; this
-workspace has not independently connected to Supabase to confirm that report.
+
+Phase 13 requires the additive migration
+[`supabase/migrations/202612010004_phase13_disambiguate_payment_request_conflict.sql`](./supabase/migrations/202612010004_phase13_disambiguate_payment_request_conflict.sql).
+Apply it once after Phase 12. It corrects the purchase conflict target in the
+payment matcher so the function's output variable cannot shadow the unique
+constraint. It changes no tables, policies, or storage objects.
 
 Phase 10 adds `/dashboard/settings` and `/dashboard/transactions`. No database
 migration is required: profile fields, sender allowlists, incoming aliases, and
@@ -335,14 +385,38 @@ To prepare two demo photographers in a development Supabase project:
    each account can sign in.
 2. In that development project only, run
    [`supabase/demo_seed.sql`](./supabase/demo_seed.sql) in the SQL Editor. It
-   sets the two demo profiles, adds the reserved non-deliverable sender
-   `demo-bank@demo.invalid`, and creates two clearly labelled demo events for
-   each photographer. It is seed data, not a migration; it is not safe for a
-   production project.
-3. Sign in as each demo photographer and upload photographs you own or
-   generated test images to the four seeded events. The seed does not fabricate
-   photo or storage records.
-4. Configure the local server environment (never browser variables) and restart
+   resolves the accounts by Auth email and linked profile ID, checks that each
+   account and profile is unique, and creates the four demo events. It does not
+   create Auth accounts, change profile names/UPIs/allowlists, or create photos,
+   payment requests, or purchases. Existing correctly owned demo events are
+   left unchanged; conflicting slug ownership raises an error. It is seed data,
+   not a migration, and must not be used in production.
+3. In the same development project only, add the synthetic sender to both
+   demo profiles' allowlists. The Settings page is read-only, and the seed
+   intentionally does not modify existing profile allowlists. This idempotent
+   SQL preserves all current entries and adds only the reserved `.invalid`
+   sender to the two Auth-linked demo profiles:
+
+   ```sql
+   update public.photographers as photographer
+   set bank_sender_allowlist =
+     coalesce(photographer.bank_sender_allowlist, '{}'::text[])
+       || array['demo-bank@demo.invalid']::text[]
+   from auth.users as auth_user
+   where auth_user.id = photographer.id
+     and lower(auth_user.email) in ('demo@gmail.com', 'demo2@gmail.com')
+     and not (
+       coalesce(photographer.bank_sender_allowlist, '{}'::text[])
+         @> array['demo-bank@demo.invalid']::text[]
+     );
+   ```
+
+   Never add this synthetic sender to production profiles.
+4. Sign in as each demo photographer and upload test images to the seeded
+   events. The event slugs are `demo-one-account-gallery-one`,
+   `demo-one-account-gallery-two`, `demo-two-gallery-one`, and
+   `demo-two-gallery-two`. The seed does not fabricate photo or storage records.
+5. Configure the local server environment (never browser variables) and restart
    the development server:
 
    ```dotenv
@@ -354,37 +428,45 @@ To prepare two demo photographers in a development Supabase project:
    Keep the existing Supabase public and server-only settings configured.
    `demo.invalid` is reserved and does not receive email. `DEMO_MODE` is
    disabled in production regardless of environment values.
-5. While signed in as either demo photographer, open a seeded event gallery and
-   create a payment request through the normal guest checkout. The payment page
-   displays a DEMO warning and suppresses real UPI links and QR codes. Return to
-   `/dashboard/demo` to run a scenario:
-   - **Successful:** uses the request's saved payee, amount, and reference;
-     only that request's selected photos are unlocked.
-   - **Unapproved sender:** records a rejected email and leaves the request
-     unpaid.
-   - **Duplicate:** select a prior successful DEMO transaction from a different
-     guest; the duplicate ID is recorded but is not assigned to the new request
-     and creates no additional purchase.
-   - **Late:** sends a server-generated trusted transaction timestamp one
-     second after the request expiry; the request becomes `LATE_PAYMENT`.
-6. Repeat while signed in as the other demo photographer. The page and action
-   derive the alias and owner from the authenticated profile and only accept
-   requests/events owned by that photographer.
+6. While signed in as either demo photographer, open a seeded gallery and use
+   the normal guest checkout to create a payment request. The payment page
+   clearly says DEMO and suppresses real UPI links and QR codes. Return to
+   `/dashboard/demo` and run these scenarios:
+   - **Successful payment:** sends a synthetic transaction using the request's
+     saved payee, amount, and reference. The configured Supabase-backed demo
+     payment/download flow has been manually exercised successfully; only the
+     selected, purchased photos were downloadable.
+   - **Unapproved sender rejection:** uses
+     `unapproved-bank@demo.invalid`; the notification is rejected and the
+     request remains unpaid.
+   - **Late payment rejection:** uses a trusted synthetic transaction timestamp
+     one second after expiry; the request becomes `LATE_PAYMENT` and no purchase
+     or download is created.
+   - **Duplicate transaction rejection:** select a prior successful DEMO
+     transaction from a different guest. The transaction is recorded as a
+     duplicate, is not assigned to the new request, and creates no additional
+     purchase.
+
+   Select the desired scenario immediately before each run; the form returns
+   its selector to “Successful payment” after submission.
+7. Repeat while signed in as the other demo photographer. The page and action
+   derive the alias and owner from the authenticated profile and accept only
+   that photographer's requests and events.
 
 All simulator-created IDs and email metadata are labelled DEMO. The simulator
-does not send email or initiate a UPI transfer. Turn `DEMO_MODE` off after
-development testing. The production bank adapter registry remains empty; this
-simulator does not establish a real bank integration.
+does not send email, initiate a UPI transfer, or move real money. Its synthetic
+notifications use the same matcher, but do not establish real bank
+verification. Turn `DEMO_MODE` off after development testing.
 
 ## Bank-email verification setup
 
-The Phase 7 pipeline is a framework, not a live bank integration. No real bank
-adapter or sender allowlist is configured, so actual notifications are not
-eligible to confirm payments. The sample adapter and `.eml` fixture contain
-synthetic values and are test-only; they must never be treated as bank evidence
-or registered for production. Consequently, the Phase 9 success/download flow
-can only be exercised after a trusted payment confirmation exists in a test
-database.
+The Phase 7–9 and Phase 12–13 payment-processing pipeline is a framework, not
+an operational real-bank integration. The production adapter registry is empty.
+The sample adapter and `.eml` fixture contain synthetic values and are
+test-only; they must never be treated as bank evidence or registered for
+production. The development simulator constructs a structured synthetic
+transaction and exercises the shared matcher; it does not exercise live email
+parsing or prove that a real bank transfer occurred.
 
 The project currently has no purchased custom domain, configured Cloudflare
 DNS zone, Email Routing configuration, deployed Worker, real bank notification
@@ -397,8 +479,9 @@ deployed Worker.
 
 When verified bank samples and sender identities are available:
 
-1. Apply migration 005 after the existing Phase 2–6 migrations, then apply
-   migration 006 for Phase 8.
+1. Confirm the current database migration history and apply only missing
+   migrations in timestamp order. Do not replay migrations; see the migration
+   table above.
 2. Set `BANK_EMAIL_DOMAIN` on the application server to the domain that will
    receive photographer-specific aliases.
 3. Configure `BANK_EMAIL_DOMAIN` and `BACKEND_URL` as Cloudflare Worker
@@ -425,9 +508,28 @@ When verified bank samples and sender identities are available:
    `Authentication-Results` header and that the configured domain matches the
    application domain.
 7. Only after independently verifying bank senders and message formats, add
-   reviewed sender addresses to photographer allowlists and add narrowly
-   scoped production adapters. Do not infer formats or sender addresses from
-   the synthetic fixture.
+   reviewed sender addresses to photographer allowlists and implement
+   narrowly scoped production adapters. Do not infer formats or sender
+   addresses from the synthetic fixture.
+
+### Adding a bank adapter
+
+Each adapter implements the `BankAdapter` interface with a stable `id`, a
+`matches(email)` function, and a `parse(email)` function that returns a
+validated transaction candidate or `null`. To add a bank:
+
+1. Obtain and verify genuine, representative notification samples and the
+   sender identity through an independent process.
+2. Implement a parser for that bank's format and add sanitized, non-sensitive
+   fixtures and tests for valid, malformed, and unsupported messages.
+3. Register the adapter in `workers/bank-email/src/adapters/registry.ts`.
+   Processing requires exactly one adapter match; zero or multiple matches
+   remain unsupported rather than being guessed.
+4. Verify the parsed amount, transaction ID, credited UPI ID, reference, and
+   transaction timestamp against the shared matcher before enabling the
+   adapter in production.
+
+No production bank adapter is currently registered.
 
 The Worker sends a signed payload to `/api/bank-email`; the application checks
 the signature, timestamp, nonce, recipient alias, and payload before invoking
@@ -435,9 +537,11 @@ the same payment-matching service used by the development-only signed simulator.
 Unsupported, unauthenticated, unallowlisted, ambiguous, or late notifications
 do not create a purchase. A confirmed transfer requires a parsed, allowlisted
 notification with a trustworthy transaction timestamp within the request's
-five-minute window. Hosted Supabase, Cloudflare routing, Worker deployment,
-and real-bank processing have not been tested or configured from this
-workspace.
+five-minute window. Cloudflare routing, Worker deployment, and real-bank
+processing have not been configured or verified. The manual development
+Supabase demo payment/download flow has been exercised successfully, but this
+is not a real-bank integration or an automated database migration/RPC
+integration test.
 
 ## Vercel deployment
 
@@ -506,8 +610,21 @@ npx wrangler deploy --dry-run --config workers/bank-email/wrangler.toml
 request/action handlers, guest download authorization, the bank-email API
 route, and Worker parser/protocol tests. These are local unit and
 handler-level tests; Supabase calls are mocked in many tests. There is no live
-hosted-Supabase or real-bank end-to-end integration suite configured in this
-repository. A Wrangler dry-run checks Worker bundling only; it does not deploy
+database-migration/RPC integration suite or real-bank end-to-end integration
+suite configured in this repository. The configured Supabase-backed demo
+payment/download flow was also exercised manually.
+
+Most recent local validation:
+
+| Command | Result |
+| --- | --- |
+| `npm test` | Passed: 20 test files, 112 tests |
+| `npm run typecheck` | Passed |
+| `npm run lint` | Passed |
+| `npm run build` | Passed |
+| `git diff --check` | Passed |
+
+A Wrangler dry-run checks Worker bundling only; it does not deploy the Worker
 or test Cloudflare Email Routing.
 
 ## Current boundaries
@@ -529,10 +646,10 @@ amount. The database, not the browser timer, marks pending requests expired.
 Event deletion is blocked when the event has photos or existing purchase/bank
 transaction references; deactivation is the safer alternative when preserving
 history.
-Hosted Supabase behavior was not independently verified from this workspace.
-A previous user-provided report stated that the Phase 12 migration was applied
-and its post-migration verification query returned zero invalid rows; this
-workspace did not connect to the hosted project to confirm that report.
+The configured Supabase-backed development payment/download demo was manually
+exercised successfully. This does not constitute a separate automated test of
+the migrations or SQL functions, nor does it verify a production Supabase
+project's migration history.
 
 Phases 3 and 4 use the existing `events` and `photos` tables, private
 `photo-originals` bucket, and their existing RLS/storage policies. No schema,
