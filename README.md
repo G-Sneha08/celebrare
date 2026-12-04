@@ -4,6 +4,24 @@ Celebrare helps event photographers share private photo galleries and receive
 guest payments directly through UPI. The platform does not collect payments
 through a payment gateway.
 
+## Live Demo
+
+[Open the deployed Celebrare application](https://celebrare-ten-nu.vercel.app/).
+It supports the implemented production-facing flows; the interactive payment
+simulator is intentionally demonstrated only in local development.
+
+Production bank-email verification is not configured, so the application does
+not currently provide automatic verification of real bank payments. Locally,
+the simulator demonstrates **Successful Payment**, **Unapproved Sender**,
+**Late Payment**, and **Duplicate Payment** using synthetic test data only;
+these scenarios do not represent real bank transactions. See
+[Development-only demo and test mode](#development-only-demo-and-test-mode)
+for local setup instructions.
+
+The `/dashboard/demo` route is intentionally unavailable in the production
+Vercel deployment. Do not bypass or weaken this restriction to expose the
+simulator publicly.
+
 ## Current implementation
 
 Phases 1–13 establish the Next.js App Router, Supabase security foundation,
@@ -365,9 +383,11 @@ email only after a reachable delivery provider is configured.
 
 ## Development-only demo and test mode
 
-The demo interface is available at `/dashboard/demo` only when
-`DEMO_MODE=true`, `NODE_ENV=development`, and `BANK_EMAIL_DOMAIN` ends in the
-reserved `.invalid` top-level domain. The signed simulator uses
+In local development, the simulator is available at `/dashboard/demo` only
+when `DEMO_MODE=true`, `NODE_ENV=development`, and `BANK_EMAIL_DOMAIN` ends in
+the reserved `.invalid` top-level domain. This route is intentionally
+unavailable in the production Vercel deployment; do not bypass or weaken that
+restriction to expose the simulator publicly. The signed simulator uses
 `DEMO_SIMULATOR_SECRET` only on the server and requires `BANK_EMAIL_DOMAIN`,
 `SUPABASE_URL`, and `SUPABASE_SECRET_KEY`. The secret is never passed to the
 browser. Production requests to the demo endpoint and actions are rejected.
@@ -432,17 +452,17 @@ To prepare two demo photographers in a development Supabase project:
    the normal guest checkout to create a payment request. The payment page
    clearly says DEMO and suppresses real UPI links and QR codes. Return to
    `/dashboard/demo` and run these scenarios:
-   - **Successful payment:** sends a synthetic transaction using the request's
+   - **Successful Payment:** sends a synthetic transaction using the request's
      saved payee, amount, and reference. The configured Supabase-backed demo
      payment/download flow has been manually exercised successfully; only the
      selected, purchased photos were downloadable.
-   - **Unapproved sender rejection:** uses
+   - **Unapproved Sender:** uses
      `unapproved-bank@demo.invalid`; the notification is rejected and the
      request remains unpaid.
-   - **Late payment rejection:** uses a trusted synthetic transaction timestamp
+   - **Late Payment:** uses a trusted synthetic transaction timestamp
      one second after expiry; the request becomes `LATE_PAYMENT` and no purchase
      or download is created.
-   - **Duplicate transaction rejection:** select a prior successful DEMO
+   - **Duplicate Payment:** select a prior successful DEMO
      transaction from a different guest. The transaction is recorded as a
      duplicate, is not assigned to the new request, and creates no additional
      purchase.
@@ -545,7 +565,8 @@ integration test.
 
 ## Vercel deployment
 
-The app is prepared for Vercel but has not been deployed:
+The application is deployed at the [Live Demo URL](https://celebrare-ten-nu.vercel.app/).
+The following steps describe configuring a Vercel deployment or redeployment:
 
 1. Push the project to a private or otherwise appropriately access-controlled
    GitHub repository and import it into Vercel as a Next.js project. Keep the
@@ -566,7 +587,8 @@ The app is prepared for Vercel but has not been deployed:
 
 Set preview and production environment variables separately. Do not use
 production service credentials in untrusted preview deployments. A Vercel
-deployment and live hosted-Supabase behavior have not been verified here.
+deployment does not configure production bank-email verification; the
+simulator remains local-development-only.
 
 ## GitHub workflow
 
@@ -661,8 +683,9 @@ not consistently supported.
 
 Payment requests remain `PENDING` until their five-minute expiry marks them
 `EXPIRED`. The Phase 7 code provides the backend verification framework, but
-there are no production bank adapters, verified sender allowlists, or live
-Cloudflare/Supabase integrations. Do not treat bank verification as active or
+production bank-email verification is not configured: there are no production
+bank adapters, verified sender allowlists, or deployed Cloudflare
+Email-Routing/Worker integration. Do not treat bank verification as active or
 claim a payment has been confirmed based on the test fixture, UPI app return,
 guest confirmation, screenshot, or browser timer. Purchases are recorded only
 by the trusted database RPC after a valid notification. Paid guests can view

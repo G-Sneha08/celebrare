@@ -31,7 +31,7 @@ const steps = [
     number: "03",
     title: "Pay you directly",
     description:
-      "Guests pay to your UPI account. Verified payments unlock only the photos they picked.",
+      "Guests can pay through your UPI flow. Automatic real bank-payment verification is not currently enabled.",
     icon: QrCode,
   },
 ];
@@ -122,7 +122,7 @@ export default function Home() {
             </span>
             <span>
               <strong>Paid directly</strong>
-              <small>Verified with care</small>
+              <small>UPI payment flow</small>
             </span>
           </div>
           <div aria-hidden="true" className="art-sparkle sparkle-one">
@@ -150,7 +150,7 @@ export default function Home() {
           <span className="benefit-icon">
             <ShieldCheck aria-hidden="true" size={17} />
           </span>
-          <span>Payment verification built in</span>
+          <span>UPI payments supported</span>
         </div>
         <span className="benefit-rule" />
         <div>
