@@ -252,7 +252,7 @@ export function Dashboard({
         </header>
         <div className="dashboard-greeting" id="overview">
           <span className="eyebrow">YOUR CREATIVE SPACE</span>
-          <h1>Good to have you, {firstName}.</h1>
+          <h1>Welcome back!</h1>
           <p>Your event and transaction overview.</p>
         </div>
 
